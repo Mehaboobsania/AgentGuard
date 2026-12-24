@@ -1,10 +1,42 @@
+# AgentGuard Docker image
+# Runs the FastAPI gateway + API + console with a non-root user.
+# SQLite data lives in /app/data (mount a volume there).
 FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
 WORKDIR /app
-COPY requirements.txt .
+
+RUN groupadd --system --gid 10001 agentguard \
+    && useradd --system --uid 10001 --gid agentguard --home-dir /app --shell /usr/sbin/nologin agentguard
+
+COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+
 COPY backend ./backend
 COPY frontend ./frontend
-RUN mkdir -p /app/data
+
+RUN mkdir -p /app/data && chown -R agentguard:agentguard /app
+
+# Production-safe defaults. Compose (or `docker run -e ...`) overrides these.
+# AUTO_SEED is false so a production container never creates demo credentials
+# on its own; run `python seed.py` explicitly (or set AUTO_SEED=true for a demo).
+ENV APP_ENV=production \
+    DATABASE_URL=sqlite:////app/data/agentguard.db \
+    COMPANY_DATABASE_URL=sqlite:////app/data/company_system.db \
+    SEEDED_KEYS_FILE=/app/data/seeded_keys.json \
+    DOCS_ENABLED=false \
+    AUTO_SEED=false
+
+USER agentguard
 WORKDIR /app/backend
+
 EXPOSE 8000
-CMD ["sh", "-c", "python seed.py; uvicorn main:app --host 0.0.0.0 --port 8000"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3).status == 200 else 1)"]
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,38 +1,45 @@
-version: "3.9"
 services:
   agentguard:
     build:
       context: .
       dockerfile: Dockerfile.backend
+    image: agentguard:local
+    init: true
+    # Loopback-only by default. Put a TLS-terminating reverse proxy in front for
+    # any non-local deployment and set AGENTGUARD_BIND=0.0.0.0 there.
     ports:
-      - "8000:8000"
+      - "${AGENTGUARD_BIND:-127.0.0.1}:${AGENTGUARD_PORT:-8000}:8000"
     environment:
-      - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/agentguard.db}
-      - AGENTGUARD_SECRET=${AGENTGUARD_SECRET:-dev-secret}
-      - FEATHERLESS_API_KEY=${FEATHERLESS_API_KEY:-}
-      - FEATHERLESS_MODEL=${FEATHERLESS_MODEL:-Qwen/Qwen2.5-7B-Instruct}
-      - FEATHERLESS_BASE_URL=${FEATHERLESS_BASE_URL:-https://api.featherless.ai/v1}
-      - LLM_PROVIDER=${LLM_PROVIDER:-auto}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - CORS_ORIGINS=*
+      APP_ENV: ${APP_ENV:-production}
+      # Required: generate with
+      #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+      AGENTGUARD_SECRET: ${AGENTGUARD_SECRET:?Set AGENTGUARD_SECRET in .env (see .env.example)}
+      # True lets a fresh volume self-seed on first boot (demo / evaluation).
+      # Set false in real production and run `python seed.py` as a release step.
+      AUTO_SEED: ${AUTO_SEED:-true}
+      DOCS_ENABLED: ${DOCS_ENABLED:-false}
+      DATABASE_URL: sqlite:////app/data/agentguard.db
+      COMPANY_DATABASE_URL: sqlite:////app/data/company_system.db
+      SEEDED_KEYS_FILE: /app/data/seeded_keys.json
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      FEATHERLESS_API_KEY: ${FEATHERLESS_API_KEY:-}
+      FEATHERLESS_MODEL: ${FEATHERLESS_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+      FEATHERLESS_BASE_URL: ${FEATHERLESS_BASE_URL:-https://api.featherless.ai/v1}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-5}
     volumes:
       - agentguard_data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
-
-  # Optional Postgres instead of the default SQLite file. To use it:
-  #   1. uncomment this service and the `depends_on` line above
-  #   2. set DATABASE_URL=postgresql://agentguard:agentguard@db:5432/agentguard
-  # db:
-  #   image: postgres:16-alpine
-  #   environment:
-  #     POSTGRES_USER: agentguard
-  #     POSTGRES_PASSWORD: agentguard
-  #     POSTGRES_DB: agentguard
-  #   ports:
-  #     - "5432:5432"
-  #   volumes:
-  #     - pg_data:/var/lib/postgresql/data
 
 volumes:
   agentguard_data:
-  # pg_data:
