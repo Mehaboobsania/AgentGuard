@@ -1,67 +1,225 @@
+"""Shared pytest fixtures for the AgentGuard test suite.
+
+The suite runs against isolated temporary SQLite databases (control plane and
+company database). Every environment variable is set *before* any backend
+module is imported, so ``config.settings``, the SQLAlchemy engine, and the
+company database all bind to the temporary files.
+
+Each test starts from a freshly re-seeded control plane, a reset protected
+company database, cleared rate-limit buckets, and default runtime settings, so
+tests are fully order-independent.
+"""
+from __future__ import annotations
+
+import json
 import os
-import sys
 import pathlib
+import sys
+import tempfile
 
-# Use an isolated on-disk sqlite DB for the whole test session, and make sure
-# `backend/` is importable the same way it is when running `uvicorn main:app`.
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-TEST_DB = pathlib.Path(__file__).resolve().parent / "test_agentguard.db"
-if TEST_DB.exists():
-    TEST_DB.unlink()
-os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB}"
+BACKEND_DIR = pathlib.Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
-import pytest
-from database import Base, engine, SessionLocal
-from models import Agent, AgentCredential, Policy, SystemSetting
+_TMP_DIR = pathlib.Path(tempfile.mkdtemp(prefix="agentguard-tests-"))
 
-Base.metadata.create_all(bind=engine)
+os.environ.update({
+    "APP_ENV": "test",
+    "DATABASE_URL": "sqlite:///" + (_TMP_DIR / "control_plane.db").as_posix(),
+    "COMPANY_DATABASE_URL": "sqlite:///" + (_TMP_DIR / "company.db").as_posix(),
+    "SEEDED_KEYS_FILE": str(_TMP_DIR / "seeded_keys.json"),
+    "AGENTGUARD_SECRET": "test-only-secret-0123456789abcdef0123456789abcdef",
+    "AUTO_SEED": "false",
+    "LOG_LEVEL": "CRITICAL",
+    "DOCS_ENABLED": "true",
+    "CORS_ORIGINS": "",
+    "RATE_LIMIT_ENABLED": "true",
+    "FEATHERLESS_API_KEY": "",
+    "ANTHROPIC_API_KEY": "",
+    "LLM_PROVIDER": "auto",
+})
 
+import pytest  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
-@pytest.fixture(scope="session")
-def db_session():
-    session = SessionLocal()
-    yield session
-    session.close()
+import company_database  # noqa: E402
+import llm_providers  # noqa: E402
+import seed as seed_module  # noqa: E402
+from config import settings  # noqa: E402
+from database import SessionLocal, engine, init_db  # noqa: E402
+from main import app  # noqa: E402
+from middleware import rate_limiter  # noqa: E402
+
+_BASE_SETTINGS = dict(vars(settings))
+
+# Children before parents so foreign keys (PRAGMA foreign_keys=ON) are satisfied.
+_DELETE_ORDER = (
+    "policy_evaluations",
+    "risk_assessments",
+    "approval_requests",
+    "action_requests",
+    "policies",
+    "agent_credentials",
+    "agents",
+    "admin_sessions",
+    "users",
+    "audit_events",
+    "security_alerts",
+    "system_settings",
+    "tools",
+)
 
 
 @pytest.fixture(scope="session", autouse=True)
-def seeded_data(db_session):
-    if db_session.query(Agent).count() == 0:
-        cs = Agent(name="CustomerSupportAgent", owner="CX", status="ACTIVE",
-                   permissions="customer.read,order.read,ticket.create,communication.send,refund.create")
-        devops = Agent(name="DevOpsAgent", owner="Eng", status="ACTIVE",
-                        permissions="repository.read,repository.write,deployment.create")
-        db_session.add_all([cs, devops])
-        db_session.commit()
-        db_session.refresh(cs)
-        db_session.refresh(devops)
-
-        db_session.add_all([
-            Policy(name="Support Refund Autolimit", agent_id=cs.id, tool="refund_customer", effect="ALLOW",
-                   condition_field="amount", condition_operator="lte", condition_value=5000, priority=10),
-                 Policy(name="Support Order Lookup", agent_id=cs.id, tool="get_customer_orders", effect="ALLOW", priority=10),
-            Policy(name="Support Refund Approval", agent_id=cs.id, tool="refund_customer", effect="REQUIRE_APPROVAL",
-                   condition_field="amount", condition_operator="gt", condition_value=5000, priority=20),
-            Policy(name="Customer Data Export Protection", agent_id=cs.id, tool="export_customers", effect="DENY", priority=1),
-            Policy(name="Production Deploy Approval", agent_id=devops.id, tool="deploy_production",
-                   effect="REQUIRE_APPROVAL", condition_field="always", condition_operator="always", priority=10),
-            Policy(name="No Production DB Deletion", agent_id=devops.id, tool="delete_production_database",
-                   effect="DENY", priority=1),
-        ])
-        db_session.add(SystemSetting(key="kill_switch", value="off"))
-        db_session.commit()
-
-    raw_key = "ag_test_key_customer_support"
-    if not db_session.query(AgentCredential).filter(AgentCredential.key_prefix == raw_key[:10]).first():
-        cs = db_session.query(Agent).filter(Agent.name == "CustomerSupportAgent").first()
-        db_session.add(AgentCredential(agent_id=cs.id, key_hash=AgentCredential.hash_key(raw_key), key_prefix=raw_key[:10]))
-        db_session.commit()
-
-    return {"customer_support_key": raw_key}
+def _schema():
+    init_db()
+    company_database.init_company_db(force_reseed=True)
+    yield
+    engine.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture(autouse=True)
+def clean_state(_schema):
+    """Reset every piece of shared state before each test."""
+    # Settings mutated by tests (rate limits, body limit, ...).
+    for key, value in _BASE_SETTINGS.items():
+        setattr(settings, key, value)
+
+    rate_limiter.reset()
+    llm_providers.reset_runtime_config()
+    for breaker in llm_providers._breakers.values():
+        breaker.record_success()
+
+    db = SessionLocal()
+    try:
+        for table in _DELETE_ORDER:
+            db.execute(text(f"DELETE FROM {table}"))
+        db.commit()
+    finally:
+        db.close()
+
+    seed_module.seed()
+    company_database.reset_company_db()
+    yield
+
+
+@pytest.fixture
 def client():
     from fastapi.testclient import TestClient
-    from main import app
-    return TestClient(app)
+
+    # Entering the context manager would run the lifespan (auto-seed, WS loop);
+    # the suite manages schema/seed explicitly instead.
+    test_client = TestClient(app)
+    try:
+        yield test_client
+    finally:
+        test_client.close()
+
+
+@pytest.fixture
+def db(clean_state):
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+@pytest.fixture
+def keys(clean_state) -> dict:
+    return json.loads(pathlib.Path(settings.seeded_keys_file).read_text(encoding="utf-8"))
+
+
+def _bearer(raw_key: str) -> dict:
+    return {"Authorization": f"Bearer {raw_key}"}
+
+
+@pytest.fixture
+def admin(keys) -> dict:
+    return _bearer(keys["operators"]["admin"])
+
+
+@pytest.fixture
+def approver(keys) -> dict:
+    return _bearer(keys["operators"]["approver"])
+
+
+@pytest.fixture
+def auditor(keys) -> dict:
+    return _bearer(keys["operators"]["auditor"])
+
+
+@pytest.fixture
+def cs_key(keys) -> str:
+    return keys["CustomerSupportAgent"]
+
+
+@pytest.fixture
+def finance_key(keys) -> str:
+    return keys["FinanceAgent"]
+
+
+@pytest.fixture
+def devops_key(keys) -> str:
+    return keys["DevOpsAgent"]
+
+
+@pytest.fixture
+def cs_headers(keys) -> dict:
+    return _bearer(keys["CustomerSupportAgent"])
+
+
+@pytest.fixture
+def finance_headers(keys) -> dict:
+    return _bearer(keys["FinanceAgent"])
+
+
+@pytest.fixture
+def devops_headers(keys) -> dict:
+    return _bearer(keys["DevOpsAgent"])
+
+
+@pytest.fixture
+def agent_ids(db) -> dict:
+    from models import Agent
+
+    return {agent.name: agent.id for agent in db.query(Agent).all()}
+
+
+@pytest.fixture
+def gateway_call(client):
+    """Call POST /gateway/action with an agent's Authorization header."""
+
+    def _call(headers, tool, arguments=None, *, context=None, user_id="", agent_id=""):
+        payload = {
+            "tool": tool,
+            "arguments": arguments if arguments is not None else {},
+            "context": context or {},
+            "user_id": user_id,
+            "agent_id": agent_id,
+        }
+        return client.post("/gateway/action", json=payload, headers=headers)
+
+    return _call
+
+
+@pytest.fixture
+def pending_approval(client, gateway_call, cs_headers, approver):
+    """Create a large-refund approval request and return (gateway_response, approval)."""
+
+    def _make(amount=6000, customer_id="cust-4821", reason="Customer reports a lost package"):
+        response = gateway_call(
+            cs_headers,
+            "refund_customer",
+            {"customer_id": customer_id, "amount": amount, "currency": "INR", "reason": reason},
+            context={"reason": "Large refund request"},
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["decision"] == "REQUIRE_APPROVAL", data
+        assert data["approval_id"]
+        detail = client.get(f"/approvals/{data['approval_id']}", headers=approver)
+        assert detail.status_code == 200
+        return data, detail.json()
+
+    return _make
