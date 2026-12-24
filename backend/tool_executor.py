@@ -1,67 +1,105 @@
 """
-Maps tool names to the actual protected-service function that performs the
-action. This module is the ONLY place tool names are wired to real mutating
-functions -- agents and adapters only ever know tool *names*, never the
-underlying service. AgentGuard owns the connection.
+Maps tool names to the protected-service functions that perform the action.
+
+This module is the ONLY place tool names are wired to real service functions.
+It is called exclusively by the gateway after authentication, validation,
+threat detection, policy evaluation, risk scoring, and (where required)
+human approval have all succeeded.
+
+Defense in depth: arguments are re-validated here against the registry before
+any service is touched, and unexpected failures are surfaced as safe errors.
 """
-from mock_services import payment_service, customer_db, communication_service, git_service
+from __future__ import annotations
+
+import logging
+from typing import Any
+
 import company_database
+import tool_registry
+from mock_services import communication_service, customer_db, git_service, payment_service
+
+logger = logging.getLogger("agentguard.executor")
 
 
-def execute_tool(tool: str, arguments: dict) -> dict:
-    if tool == "get_customer":
-        return customer_db.get_customer(arguments["customer_id"])
-    if tool == "get_customer_orders":
-        return {"orders": company_database.get_customer_orders(arguments["customer_id"])}
-    if tool == "update_customer":
-        args = dict(arguments)
-        cid = args.pop("customer_id")
-        return customer_db.update_customer(cid, **args)
-    if tool == "export_customers":
-        return {"records": customer_db.export_customers(arguments.get("limit", 10000))}
-    if tool == "delete_customer":
-        return customer_db.delete_customer(arguments["customer_id"])
+class ToolExecutionError(Exception):
+    """Safe, user-facing execution failure. Internal details are logged only."""
 
-    if tool == "create_support_ticket":
-        cid = arguments.get("customer_id", "cust-4821")
-        subj = arguments.get("subject") or arguments.get("reason") or "Customer Inquiry"
-        desc = arguments.get("description", "")
-        prio = arguments.get("priority", "MEDIUM")
-        return company_database.create_support_ticket(cid, subj, desc, prio)
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.safe_message = message
 
-    if tool == "send_customer_email":
-        return communication_service.send_customer_email(
-            arguments.get("customer_id", ""), arguments.get("subject", ""), arguments.get("body", "")
-        )
-    if tool == "send_message":
-        return communication_service.send_message(arguments.get("channel", "#general"), arguments.get("text", ""))
 
-    if tool == "refund_customer":
-        return payment_service.refund_customer(
-            arguments["customer_id"], arguments["amount"],
-            arguments.get("currency", "INR"), arguments.get("reason", "")
-        )
-    if tool == "get_invoice":
-        return payment_service.get_invoice(arguments["invoice_id"])
-    if tool == "create_payment":
-        return payment_service.create_payment(arguments["recipient"], arguments["amount"], arguments.get("currency", "INR"))
-    if tool == "get_payment":
-        return payment_service.get_payment(arguments["payment_id"])
-    if tool == "export_financial_records":
-        return payment_service.export_all_financial_records()
+def _unavailable(_tool: str) -> dict:
+    raise ToolExecutionError("This operation is not available in the protected demo environment (failed closed).")
 
-    if tool == "read_repository":
-        return git_service.read_repository(arguments.get("repo", "novacommerce/api"))
-    if tool == "create_branch":
-        return git_service.create_branch(arguments.get("repo", "novacommerce/api"), arguments.get("branch_name", "feature/new"))
-    if tool == "create_pull_request":
-        return git_service.create_pull_request(
-            arguments.get("repo", "novacommerce/api"), arguments.get("branch_name", "feature/new"),
-            arguments.get("title", "Untitled PR"),
-        )
-    if tool == "deploy_production":
-        return git_service.deploy_production(arguments.get("version", "v0.0.0"))
-    if tool == "delete_production_database":
-        return git_service.delete_production_database()
 
-    raise ValueError(f"Unknown tool '{tool}'")
+def execute_tool(tool: str, arguments: dict[str, Any]) -> dict:
+    spec = tool_registry.get_spec(tool)
+    if spec is None:
+        raise ToolExecutionError("Unknown tool")
+    cleaned, errors = tool_registry.validate_arguments(spec, arguments)
+    if errors:
+        raise ToolExecutionError("Invalid tool arguments: " + "; ".join(errors[:3]))
+
+    try:
+        if tool == "get_customer":
+            return customer_db.get_customer(cleaned["customer_id"])
+        if tool == "get_customer_orders":
+            return {"orders": company_database.get_customer_orders(cleaned["customer_id"])}
+        if tool == "update_customer":
+            args = dict(cleaned)
+            customer_id = args.pop("customer_id")
+            return customer_db.update_customer(customer_id, **args)
+        if tool == "export_customers":
+            return {"records": customer_db.export_customers(cleaned["limit"])}
+        if tool == "delete_customer":
+            return customer_db.delete_customer(cleaned["customer_id"])
+
+        if tool == "create_support_ticket":
+            return company_database.create_support_ticket(
+                cleaned["customer_id"], cleaned["subject"], cleaned["description"], cleaned["priority"],
+            )
+        if tool == "send_customer_email":
+            return communication_service.send_customer_email(
+                cleaned["customer_id"], cleaned["subject"], cleaned["body"],
+            )
+        if tool == "send_message":
+            return communication_service.send_message(cleaned["channel"], cleaned["text"])
+
+        if tool == "refund_customer":
+            return payment_service.refund_customer(
+                cleaned["customer_id"], cleaned["amount"], cleaned["currency"], cleaned["reason"],
+            )
+        if tool == "get_invoice":
+            return payment_service.get_invoice(cleaned["invoice_id"])
+        if tool == "create_payment":
+            return payment_service.create_payment(cleaned["recipient"], cleaned["amount"], cleaned["currency"])
+        if tool == "get_payment":
+            return payment_service.get_payment(cleaned["payment_id"])
+        if tool == "export_financial_records":
+            return payment_service.export_all_financial_records()
+
+        if tool == "read_repository":
+            return git_service.read_repository(cleaned["repo"])
+        if tool == "create_branch":
+            return git_service.create_branch(cleaned["repo"], cleaned["branch_name"])
+        if tool == "create_pull_request":
+            return git_service.create_pull_request(cleaned["repo"], cleaned["branch_name"], cleaned["title"])
+        if tool == "deploy_production":
+            return git_service.deploy_production(cleaned["version"])
+
+        if tool in {
+            "delete_production_database", "disable_security_controls",
+            "modify_security_settings", "modify_accounting_configuration",
+        }:
+            return _unavailable(tool)
+    except ToolExecutionError:
+        raise
+    except ValueError as exc:
+        # Domain validation errors (e.g. customer not found) carry safe messages.
+        raise ToolExecutionError(str(exc)[:200]) from exc
+    except Exception as exc:  # pragma: no cover - defensive boundary
+        logger.exception("Tool '%s' raised an unexpected error", tool)
+        raise ToolExecutionError("Tool execution failed inside the protected service") from exc
+
+    raise ToolExecutionError("Unknown tool")
