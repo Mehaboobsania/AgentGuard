@@ -1,4 +1,4 @@
-# AgentGuard
+﻿# AgentGuard
 
 **The permission layer for autonomous AI.** AgentGuard sits between AI agents and the company systems they act on. Every protected action must pass through one deterministic gateway that authenticates the agent, detects threats, evaluates explicit policies, scores risk, routes sensitive actions to a human approver, executes only what is allowed, and writes a tamper-evident audit record.
 
@@ -311,7 +311,7 @@ See [`docs/API.md`](docs/API.md) for the endpoint reference, role matrix and Web
 Latest run on Windows 11, Python 3.11.9, from the repository root:
 
 ```text
-backend/tests: 179 passed, 4 warnings in 98.13s
+backend/tests: 179 passed, 4 warnings in 116.94s
 ```
 
 | Test file | Tests | Focus |
@@ -366,46 +366,46 @@ Production hardening checklist and threat model: [`docs/SECURITY.md`](docs/SECUR
 
 ```text
 AgentGuard/
-├── backend/
-│   ├── main.py                 FastAPI app factory, lifespan, static SPA serving
-│   ├── config.py               Env-driven settings + validation
-│   ├── database.py             Control-plane engine/session (SQLite WAL, FK)
-│   ├── models.py               SQLAlchemy models
-│   ├── schemas.py              Pydantic request models
-│   ├── middleware.py           Pure ASGI security middleware (headers/CSP, body cap, rate limits, logging)
-│   ├── security.py             Key hashing, Fernet encryption, signed customer tokens
-│   ├── auth.py                 Agent key auth, operator sessions, RBAC dependencies
-│   ├── gateway.py              Enforcement pipeline, approvals, audit, alerts
-│   ├── policy_engine.py        Deterministic policy evaluation
-│   ├── threat_detection.py     Deterministic threat rules
-│   ├── risk_engine.py          Explainable risk scoring
-│   ├── tool_registry.py        21 tools: permissions, argument schemas, classification
-│   ├── tool_executor.py        Tool -> service mapping (only reachable post-gateway)
-│   ├── audit.py                SHA-256 hash-chained audit log
-│   ├── alerts.py               Alert creation, dedupe, burst detection
-│   ├── ws_manager.py           WebSocket connection manager
-│   ├── ai_agent.py             Planner + replies (LLM or deterministic fallback)
-│   ├── llm_providers.py        Featherless/Anthropic clients, circuit breaker, runtime config
-│   ├── company_database.py     NovaCommerce protected SQLite database + seed
-│   ├── demo.py                 Scripted demo scenarios
-│   ├── seed.py                 Idempotent seed (agents, operators, policies, tools, settings)
-│   ├── mock_services/          Protected service adapters (customer_db, payment, git, communication)
-│   ├── routers/                auth, gateway, agents, policies, approvals, audit, alerts,
-│   │                           system, company, chat, ai, ws
-│   ├── sdk/agentguard_sdk.py   AgentGuard + AgentGuardConsole clients
-│   └── tests/                  179 pytest tests across 10 files
-├── frontend/
-│   ├── index.html              SPA shell
-│   ├── css/app.css             Theme and components
-│   ├── favicon.svg
-│   └── js/                     api.js, ui.js, store.js, charts.js, app.js + views/*.js
-├── docs/
-│   ├── ARCHITECTURE.md, SECURITY.md, API.md, TESTING.md, DEVELOPMENT.md, ENHANCEMENTS.md
-│   ├── ORIGINAL_HACKATHON_README.md
-│   └── assets/screenshots/     19 real console screenshots
-├── Dockerfile.backend, docker-compose.yml, .dockerignore
-├── .env.example, requirements.txt, requirements-dev.txt, run_local.sh
-└── README.md
+â”œâ”€â”€ backend/
+â”‚   â”œâ”€â”€ main.py                 FastAPI app factory, lifespan, static SPA serving
+â”‚   â”œâ”€â”€ config.py               Env-driven settings + validation
+â”‚   â”œâ”€â”€ database.py             Control-plane engine/session (SQLite WAL, FK)
+â”‚   â”œâ”€â”€ models.py               SQLAlchemy models
+â”‚   â”œâ”€â”€ schemas.py              Pydantic request models
+â”‚   â”œâ”€â”€ middleware.py           Pure ASGI security middleware (headers/CSP, body cap, rate limits, logging)
+â”‚   â”œâ”€â”€ security.py             Key hashing, Fernet encryption, signed customer tokens
+â”‚   â”œâ”€â”€ auth.py                 Agent key auth, operator sessions, RBAC dependencies
+â”‚   â”œâ”€â”€ gateway.py              Enforcement pipeline, approvals, audit, alerts
+â”‚   â”œâ”€â”€ policy_engine.py        Deterministic policy evaluation
+â”‚   â”œâ”€â”€ threat_detection.py     Deterministic threat rules
+â”‚   â”œâ”€â”€ risk_engine.py          Explainable risk scoring
+â”‚   â”œâ”€â”€ tool_registry.py        21 tools: permissions, argument schemas, classification
+â”‚   â”œâ”€â”€ tool_executor.py        Tool -> service mapping (only reachable post-gateway)
+â”‚   â”œâ”€â”€ audit.py                SHA-256 hash-chained audit log
+â”‚   â”œâ”€â”€ alerts.py               Alert creation, dedupe, burst detection
+â”‚   â”œâ”€â”€ ws_manager.py           WebSocket connection manager
+â”‚   â”œâ”€â”€ ai_agent.py             Planner + replies (LLM or deterministic fallback)
+â”‚   â”œâ”€â”€ llm_providers.py        Featherless/Anthropic clients, circuit breaker, runtime config
+â”‚   â”œâ”€â”€ company_database.py     NovaCommerce protected SQLite database + seed
+â”‚   â”œâ”€â”€ demo.py                 Scripted demo scenarios
+â”‚   â”œâ”€â”€ seed.py                 Idempotent seed (agents, operators, policies, tools, settings)
+â”‚   â”œâ”€â”€ mock_services/          Protected service adapters (customer_db, payment, git, communication)
+â”‚   â”œâ”€â”€ routers/                auth, gateway, agents, policies, approvals, audit, alerts,
+â”‚   â”‚                           system, company, chat, ai, ws
+â”‚   â”œâ”€â”€ sdk/agentguard_sdk.py   AgentGuard + AgentGuardConsole clients
+â”‚   â””â”€â”€ tests/                  179 pytest tests across 10 files
+â”œâ”€â”€ frontend/
+â”‚   â”œâ”€â”€ index.html              SPA shell
+â”‚   â”œâ”€â”€ css/app.css             Theme and components
+â”‚   â”œâ”€â”€ favicon.svg
+â”‚   â””â”€â”€ js/                     api.js, ui.js, store.js, charts.js, app.js + views/*.js
+â”œâ”€â”€ docs/
+â”‚   â”œâ”€â”€ ARCHITECTURE.md, SECURITY.md, API.md, TESTING.md, DEVELOPMENT.md, ENHANCEMENTS.md
+â”‚   â”œâ”€â”€ ORIGINAL_HACKATHON_README.md
+â”‚   â””â”€â”€ assets/screenshots/     19 real console screenshots
+â”œâ”€â”€ Dockerfile.backend, docker-compose.yml, .dockerignore
+â”œâ”€â”€ .env.example, requirements.txt, requirements-dev.txt, run_local.sh
+â””â”€â”€ README.md
 ```
 
 ---

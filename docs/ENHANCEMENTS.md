@@ -1,4 +1,4 @@
-# Original Hackathon Work vs. Hardening Enhancements
+﻿# Original Hackathon Work vs. Hardening Enhancements
 
 This document separates what came from the original HackWave 3.0 submission from what was added or changed during the production-hardening pass. It exists so reviewers, judges and future maintainers can credit the original work correctly and see exactly where each security claim comes from.
 
@@ -178,7 +178,7 @@ The four original test files were replaced, not deleted without trace: their con
 | `test_gateway_pipeline.py` | 15 | `test_gateway_decisions.py`, `test_approvals.py`, `test_threat_detection.py` (integration) |
 | `test_security.py` | 3 | `test_auth_rbac.py`, `test_security_helpers.py`, `test_http_hardening.py`, plus threat/customer/audit security tests |
 
-Full results: 179 passed, 4 deprecation warnings, 98.13s on Windows (Python 3.11.9). See [`TESTING.md`](TESTING.md) for per-file coverage and the explicit list of what was not verified (Docker runtime, live LLM providers, scale/performance, external pen-test/dependency audit).
+Full results: 179 passed, 4 deprecation warnings, 116.94s on Windows (Python 3.11.9). See [`TESTING.md`](TESTING.md) for per-file coverage and the explicit list of what was not verified (Docker runtime, live LLM providers, scale/performance, external pen-test/dependency audit).
 
 ## 5. What was deliberately preserved
 

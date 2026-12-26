@@ -1,4 +1,4 @@
-# Testing
+﻿# Testing
 
 ## Latest results
 
@@ -11,7 +11,7 @@ Command (from the repository root, Windows 11, Python 3.11.9, pytest 8.4.2):
 Result (run 2026-12-24):
 
 ```text
-179 passed, 4 warnings in 98.13s (0:01:38)
+179 passed, 4 warnings in 116.94s (0:01:56)
 ```
 
 The 4 warnings are deprecation notices emitted by the test client library, not failures:
